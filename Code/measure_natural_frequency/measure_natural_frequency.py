@@ -23,8 +23,11 @@ OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'outputs')
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 
-def collect_esp32_data(port, baud, duration):
-
+def collect_gy_data(port, baud, duration):
+    """
+    Trigger the ESP32 to send Y-axis angular velocity data from the BMI160
+    gyroscope over serial and save the time-series to a timestamped CSV file.
+    """
     print(f"Connecting to ESP32 on {port}...\n")
 
     # Open the serial port, which reboots the ESP32
@@ -86,3 +89,184 @@ def collect_esp32_data(port, baud, duration):
     print(f"Recording complete: {len(data_array)} samples saved to:\n  {csv_path}")
     return data_array, timestamp
 
+
+def interpolate_uniform(t, x, T):
+    """
+    Resample the measurements onto a uniform (evenly-spaced) time vector using linear
+    interpolation, so they can be processed by a Fast Fourier Transform (FFT).
+    """
+    N = len(t)
+    t_unif = np.linspace(0, T, N)
+    x_unif = np.interp(t_unif, t, x)
+    return t_unif, x_unif
+
+
+def compute_psd(x, T):
+    """
+    Compute the one-sided Power Spectral Density (PSD) of a uniformly sampled,
+    zero-mean signal using a zero-padded Fast Fourier Transform (FFT).
+    """
+    print(">>> Starting frequency-domain analysis. <<<\n")
+    N = len(x)
+    f_s = N / T
+    x = x - np.mean(x)          # Remove measurement bias so that the signal is zero-mean
+    zero_padding_factor = 16    # Zero-padding factor to increase frequency bin density
+
+    X = np.fft.rfft(x, N * zero_padding_factor)
+    f = np.fft.rfftfreq(N * zero_padding_factor, d=1.0 / f_s)
+    psd = (np.abs(X) ** 2) / (N * f_s)
+
+    # Multiply all PSD points (except for 0 Hz and the Nyquist frequency) by 2
+    # to account for the negative frequencies that were dropped in the one-sided PSD.
+    psd[1:-1] *= 2
+
+    print(f"Analysis window: T = {T} s\nNumber of samples: N = {N}\nEffective sampling rate: f_s = {f_s:.2f} Hz\n")
+    return f, psd
+
+
+def calculate_damping(t, x, f_d):
+    """
+    Calculate the viscous damping ratio (ζ) of an underdamped single-degree-of-freedom
+    (SDOF) system from its free-decay impulse response using the Logarithmic Decrement method.
+
+    Theoretical Background
+    ----------------------
+    After an initial impulse, the free-decay oscillation of a lightly damped SDOF system
+    follows an exponentially decaying sinusoid governed by:
+
+        x(t) = X_0 * exp(-ζ * ω_n * t) * cos(ω_d * t - ɸ_0)
+
+    where ζ is the dimensionless viscous damping ratio, ω_n is the undamped natural
+    angular frequency, ω_d = ω_n * sqrt(1 - ζ^2) is the damped natural angular frequency,
+    and τ_d = 1 / f_d is the damped period.
+
+    Because the amplitude envelope decays exponentially, the ratio between two peak
+    amplitudes x_1 and x_{m+1} separated by m full oscillation cycles (t_{m+1} = t_1 +
+    m * τ_d) is constant. The logarithmic decrement, δ, is defined from this ratio as:
+
+        δ = (1 / m) * ln(x_1 / x_{m+1}) = (2 * π * ζ) / sqrt(1 - ζ^2)
+
+    Solving for ζ yields:
+
+        ζ = δ / sqrt((2 * π)^2 + δ^2)
+
+    Reference: Rao, S. (2009). Mechanical Vibrations (5th ed.), Section 2.6.3 ("Logarithmic Decrement").
+    """
+    print(">>> Starting damping calculation. <<<\n")
+
+    # The system starts to lose energy right after driven by the external force
+    # (free decay region). Therefore, the signal for damping estimation must start
+    # at the first peak of the impulse response.
+    # Obs.: Taking the absolute value (np.abs(x)) flips all the negative peaks up,
+    # leading to 2 peaks per cycle and allowing to track the exponential decay more cleanly.
+    idx_max = np.argmax(np.abs(x))
+    x_free_decay = np.abs(x[idx_max:])  # Measurements within the free decay region
+
+    dt = t[1] - t[0]    # Time step
+    min_dist = max(1, int((0.35 / f_d) / dt))   # Minimum number of samples between peaks
+    peaks, _ = find_peaks(x_free_decay, distance=min_dist, prominence=0.05 * np.max(x_free_decay))
+
+    if len(peaks) >= 6: # Guarantees that at least 2 full oscillation cycles are available before computing the logarithmic decrement.
+        m = min(4, (len(peaks) - 1) // 2)   # Number of cycles after the initial peak (max. at 4 to avoid weak amplitude cycles)
+        idx_end = 2 * m
+        delta = (1.0 / m) * np.log(x_free_decay[peaks[0]] / x_free_decay[peaks[idx_end]])
+        zeta = delta / np.sqrt((2 * np.pi) ** 2 + delta ** 2)
+
+        # Map the x_1 and x_{m+1} peak indices to mark them in the time-domain plot
+        damping_peaks = [idx_max + peaks[0], idx_max + peaks[idx_end]]
+        return zeta, damping_peaks
+    else:
+        print(f"Warning: insufficient oscillation peaks (only {len(peaks)} detected; at least 6 required to estimate damping ratio).\n")
+        return None, None
+
+
+def plot_results(t, gy, f, psd, f_d, s_max, zeta, damping_peaks, timestamp):
+    """
+    Generates and saves time-domain and frequency-domain (PSD) plots of the
+    measured signal.
+    """
+    print(">>> Generating time-domain and frequency-domain plots. <<<\n")
+
+    plt.style.use('classic')
+
+    # Plot 1: Time domain
+    lim_y_t = 1.15 * np.max(np.abs(gy))
+    idx_peak = np.argmax(np.abs(gy))
+
+    plt.figure(1, figsize=(6.5, 5.2))
+    plt.grid(True)
+    plt.ylabel(r'$\omega_y\,(t)\;\;[°/s]$', fontsize=18)
+    plt.xlabel(r'$t\;\;[s]$', fontsize=18)
+    plt.xlim([0, MEASURE_DURATION])
+    plt.ylim([-lim_y_t, lim_y_t])
+    plt.tick_params(labelsize=14)
+
+    text_t = (f"$\\omega_{{y,max}} = {gy[idx_peak]:.2f}\\,°/s$\n"
+              f"$t_{{max}} = {t[idx_peak]:.2f}\\,s$")
+    if zeta is not None:
+        text_t += f"\n$\\zeta = {zeta:.4f}$"
+
+    plt.text(0.03 * MEASURE_DURATION, 0.92 * lim_y_t, text_t, ha='left', va='top',
+             fontsize=14, bbox=dict(facecolor="white", alpha=1))
+
+    plt.plot(t, gy, linewidth=1.2, label=r'$\omega_y(t)$')
+    plt.plot(t[idx_peak], gy[idx_peak], 'wo', markeredgecolor='black', label='Impulse peak')
+
+    # Highlight the two peaks (x_1 and x_{m+1}) used for the logarithmic decrement
+    if damping_peaks is not None:
+        plt.plot(t[damping_peaks], gy[damping_peaks], 'r^', markersize=8,
+                 markeredgecolor='black', label=r'Log-dec peaks ($x_1, x_{m+1}$)')
+        plt.legend(loc='lower right', fontsize=11)
+
+    plt.tight_layout()
+    plt.savefig(os.path.join(OUTPUT_DIR, f'time_resp_{timestamp}.jpg'), dpi=200)
+
+    # Plot 2: Frequency domain (PSD)
+    lim_x_f = 15.0  # Upper frequency limit shown on plot (Hz)
+    lim_y_f = 1.15 * s_max
+
+    plt.figure(2, figsize=(6.5, 5.2))
+    plt.grid(True)
+    plt.ylabel(r'$S\,(f)\;\;[(°/s)^2\,s]$', fontsize=18)
+    plt.xlabel(r'$f\;\;[Hz]$', fontsize=18)
+    plt.xlim([0, lim_x_f])
+    plt.ylim([0, lim_y_f])
+    plt.tick_params(labelsize=14)
+
+    text_f = (f"$S_{{max}} = {s_max:.2f}\\,(°/s)^2\\,s$\n"
+              f"$f_d = {f_d:.2f}\\,Hz$")
+    plt.text(0.03 * lim_x_f, 0.92 * lim_y_f, text_f, ha='left', va='top',
+             fontsize=14, bbox=dict(facecolor="white", alpha=1))
+
+    plt.plot(f, psd, linewidth=1.5)
+    plt.plot(f_d, s_max, 'wo', markeredgecolor='black')
+    plt.tight_layout()
+    plt.savefig(os.path.join(OUTPUT_DIR, f'freq_resp_{timestamp}.jpg'), dpi=200)
+
+    plt.show()
+    plt.close('all')
+
+
+# Main execution
+if __name__ == '__main__':
+    raw_data, timestamp = collect_gy_data(COM_PORT, BAUD_RATE, MEASURE_DURATION)
+
+    t_raw = raw_data[:, 0] * 0.001  # Convert ms to s
+    gy_raw = raw_data[:, 1]         # Deg/s
+
+    t_unif, gy_unif = interpolate_uniform(t_raw, gy_raw, MEASURE_DURATION)
+    f, psd = compute_psd(gy_unif, MEASURE_DURATION)
+
+    # Find dominant resonant peak
+    valid = f > 0.5     # Ignore low-frequency noise
+    f_d = f[valid][np.argmax(psd[valid])]
+    s_max = np.max(psd[valid])
+    print(f"\nDamped natural frequency:         f_d = {f_d:.2f} Hz")
+
+    zeta, damping_peaks = calculate_damping(t_unif, gy_unif, f_d)   
+    if zeta is not None:
+        f_n = f_d / np.sqrt(1 - zeta**2)
+        print(f"Damping ratio:                  ζ = {zeta:.4f} ({zeta*100:.2f}%)")
+        print(f"Undamped natural frequency:     f_n = {f_n:.2f} Hz")
+
+    plot_results(t_unif, gy_unif, f, psd, f_d, s_max, zeta, damping_peaks, timestamp)
