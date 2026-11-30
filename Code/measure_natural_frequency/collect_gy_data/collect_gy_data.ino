@@ -17,6 +17,7 @@ void setup() {
 
   // Initialize device
   BMI160.begin(BMI160GenClass::I2C_MODE, I2C_ADDR);
+  BMI160.setGyroRate(400);  // Set the IMU's sampling speed to 400 Hz (2.5 ms period)
 
   // Set the gyroscope range and calibrate it at start position
   BMI160.setGyroRange(GYRO_RANGE);
