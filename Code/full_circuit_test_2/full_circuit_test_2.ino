@@ -1,15 +1,15 @@
 /*
    TESTE 2 DO CIRCUITO COMPLETO (LÓGICA + POTÊNCIA)
-   Objetivo: colocar a pilha de piezos em ciclo de carga e descarga a 6 Hz.
+   Objetivo: colocar a pilha de piezos em ciclo de carga e descarga a 7,28 Hz.
   
    RESUMO
-   Período do teste: T = 166,67 ms
-   Frequência do teste: f = 6 Hz
+   Período do teste: T = 137,36 ms
+   Frequência do teste: f = 7,28 Hz
 
       FASE 0: INICIALIZAÇÃO
    Placa energizada. D18 e D19 desligados: O1 e O2 desligados.
 
-   Tempo de espera para inicialização: t0 = 50 μs
+   Tempo de espera para inicialização: t0 = 67831 μs
 
    FASE 1: CARREGAMENTO DO CAPACITOR DE BOOTSTRAP C1
    O2 conecta o gate e o source de Q1 ao GND, impedindo Q1 de ligar e causar um curto na linha de 200 V.
@@ -73,9 +73,9 @@
    + ts = 45 μs. Durante esse tempo, os terminais de C1 estão conectados através dos resistores de 1 kΩ e 10 kΩ,
    levando a uma tensão V = 12 V x exp[(-45 μs / (C1 x 11 kΩ)] = 11,95 V = 99,6% x 12 V.
    
-   Tempo inativo de D19: t6 = ts + tr = 140 μs
+   Tempo inativo de D19: t6 = ts + tr = 67871 μs
       Tempo de atraso no desligamento do TLP627 (storage time): ts = 40 μs
-      Intervalo de retenção de carga: tr = 100 μs
+      Intervalo de retenção de carga: tr = 67831 μs
       
    Obs.: Com O2 desligado na fase 3, os piezos seguram sua carga durante o intervalo tr. Esse intervalo pode ser
    ajustado livremente, conforme seja interessante para o sistema de controle.
@@ -113,18 +113,18 @@ const int pin_o1 = 18; // Controle do optoacoplador O1
 const int pin_o2 = 19; // Controle do optoacoplador O2
 
 // Tempos-chave (μs)
-const unsigned long t0 = 82508;
+const unsigned long t0 = 67831;
 const unsigned long t1 = 10;
 const unsigned long t2 = 10;
 const unsigned long t3 = 50;
 const unsigned long t4 = 850;
 const unsigned long t5 = 10;
-const unsigned long t6 = 40 + 82508;
+const unsigned long t6 = 40 + 67831;
 const unsigned long t7 = 10;
 const unsigned long t8 = 740;
 
 // Número de ciclos antes do encerramento
-const unsigned long numeroCiclos = 720; // 66.667 ciclos x 1,8 ms = 120 s
+const unsigned long numeroCiclos = 874; // 66.667 ciclos x 1,8 ms = 120 s
 
 void setup() {
   // Configuração dos pinos de controle como saída digital
@@ -160,14 +160,14 @@ void loop() {
    digitalWrite(pin_o2, HIGH); // Liga O2 para desligar Q1
    delayMicroseconds(t5);      // Aguarda o descarregmento do gate de Q1
    digitalWrite(pin_o2, LOW);  // Desliga O2 para abrir o circuito de bootstrap e não descarregar C1
-   delayMicroseconds(t6);      // Retém a carga por tempo definido (t6 - 40 μs de atraso no desligamento de O2)
+   atrasoPrecisoUs(t6);        // Retém a carga por tempo definido (t6 - 40 μs de atraso no desligamento de O2)
 
    // Fase 4: Descarga dos piezos
    digitalWrite(pin_o2, HIGH); // Liga O2 primeiro por segurança
    delayMicroseconds(t7);      // Aguarda tempo de acionamento de O2 + intervalo de segurança
    digitalWrite(pin_o1, HIGH); // Liga O1 para conectar o terminal positivo dos piezos ao GND
    delayMicroseconds(t8);      // Mantém O1 e O2 ligados durante descarga dos piezos
-   delayMicroseconds(t0);      // Segura os piezos desligados pelo tempo determinado
+   atrasoPrecisoUs(t0);      // Segura os piezos desligados pelo tempo determinado
   }
 
   // Encerramento seguro após o número de ciclos definido
@@ -176,5 +176,14 @@ void loop() {
 
   while (true) {
    // Trava o programa com O1 e O2 ligados até a placa se desligada
+  }
+}
+
+void atrasoPrecisoUs(unsigned long us) {
+  if (us >= 16000) {
+    delay(us / 1000);
+    delayMicroseconds(us % 1000);
+  } else {
+    delayMicroseconds(us);
   }
 }
