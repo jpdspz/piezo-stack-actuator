@@ -13,6 +13,10 @@ import matplotlib.pyplot as plt
 from scipy.signal import find_peaks
 from datetime import datetime
 
+# Start of runtime counting
+start_time = time.time()
+now = datetime.now()
+print(now.strftime("%d/%m/%Y %H:%M:%S"))
 
 COM_PORT = 'COM3'           # Must match ESP32's COM port in Arduino IDE
 BAUD_RATE = 115200          # Must match ESP32's configured baud rate
@@ -28,7 +32,7 @@ def collect_gy_data(port, baud, duration):
     Trigger the ESP32 to send Y-axis angular velocity data from the BMI160
     gyroscope over serial and save the time-series to a timestamped CSV file.
     """
-    print(f"Connecting to ESP32 on {port}...\n")
+    print(f"\nConnecting to ESP32 on {port}...")
 
     # Open the serial port, which reboots the ESP32
     ser = serial.Serial(port, baud, timeout=1)
@@ -39,7 +43,7 @@ def collect_gy_data(port, baud, duration):
     # Discard any bootloader/diagnostic messages sent by the ESP32 during its reboot
     ser.reset_input_buffer()
 
-    print(">>> Sensor calibrated and ready for the measurement. <<<")
+    print("Sensor calibrated and ready for the measurement.\n")
     print(">>> Starting", MEASURE_DURATION, "s recording of measurements. <<<\n")
 
     # Send trigger signal to the ESP32 to start recording the measurements
@@ -86,7 +90,7 @@ def collect_gy_data(port, baud, duration):
         writer.writerow(['Time (ms)', 'Angular velocity (deg/s)'])
         writer.writerows(data_array)
 
-    print(f"Recording complete: {len(data_array)} samples saved to:\n  {csv_path}")
+    print(f"Recording complete.\n")
     return data_array, timestamp
 
 
@@ -195,13 +199,13 @@ def plot_results(t, gy, f, psd, f_d, s_max, zeta, damping_peaks, timestamp):
 
     plt.figure(1, figsize=(6.5, 5.2))
     plt.grid(True)
-    plt.ylabel(r'$\omega_y\,(t)\;\;[°/s]$', fontsize=18)
+    plt.ylabel(r'$\omega_y\,(t)\;\;[deg/s]$', fontsize=18)
     plt.xlabel(r'$t\;\;[s]$', fontsize=18)
     plt.xlim([0, MEASURE_DURATION])
     plt.ylim([-lim_y_t, lim_y_t])
     plt.tick_params(labelsize=14)
 
-    text_t = (f"$\\omega_{{y,max}} = {gy[idx_peak]:.2f}\\,°/s$\n"
+    text_t = (f"$\\omega_{{y,max}} = {gy[idx_peak]:.2f}\\,deg/s$\n"
               f"$t_{{max}} = {t[idx_peak]:.2f}\\,s$")
     if zeta is not None:
         text_t += f"\n$\\zeta = {zeta:.4f}$"
@@ -210,13 +214,14 @@ def plot_results(t, gy, f, psd, f_d, s_max, zeta, damping_peaks, timestamp):
              fontsize=14, bbox=dict(facecolor="white", alpha=1))
 
     plt.plot(t, gy, linewidth=1.2, label=r'$\omega_y(t)$')
-    plt.plot(t[idx_peak], gy[idx_peak], 'wo', markeredgecolor='black', label='Impulse peak')
+    plt.plot(t[idx_peak], gy[idx_peak], 'wo', markeredgecolor='black',
+             label='Impulse peak')
 
     # Highlight the two peaks (x_1 and x_{m+1}) used for the logarithmic decrement
     if damping_peaks is not None:
         plt.plot(t[damping_peaks], gy[damping_peaks], 'r^', markersize=8,
                  markeredgecolor='black', label=r'Log-dec peaks ($x_1, x_{m+1}$)')
-        plt.legend(loc='lower right', fontsize=11)
+        plt.legend(loc='lower right', fontsize=11, numpoints=1)
 
     plt.tight_layout()
     plt.savefig(os.path.join(OUTPUT_DIR, f'time_resp_{timestamp}.jpg'), dpi=200)
@@ -227,13 +232,13 @@ def plot_results(t, gy, f, psd, f_d, s_max, zeta, damping_peaks, timestamp):
 
     plt.figure(2, figsize=(6.5, 5.2))
     plt.grid(True)
-    plt.ylabel(r'$S\,(f)\;\;[(°/s)^2\,s]$', fontsize=18)
+    plt.ylabel(r'$S\,(f)\;\;[(deg/s)^2\,s]$', fontsize=18)
     plt.xlabel(r'$f\;\;[Hz]$', fontsize=18)
     plt.xlim([0, lim_x_f])
     plt.ylim([0, lim_y_f])
     plt.tick_params(labelsize=14)
 
-    text_f = (f"$S_{{max}} = {s_max:.2f}\\,(°/s)^2\\,s$\n"
+    text_f = (f"$S_{{max}} = {s_max:.2f}\\,(deg/s)^2\\,s$\n"
               f"$f_d = {f_d:.2f}\\,Hz$")
     plt.text(0.03 * lim_x_f, 0.92 * lim_y_f, text_f, ha='left', va='top',
              fontsize=14, bbox=dict(facecolor="white", alpha=1))
@@ -261,12 +266,17 @@ if __name__ == '__main__':
     valid = f > 0.5     # Ignore low-frequency noise
     f_d = f[valid][np.argmax(psd[valid])]
     s_max = np.max(psd[valid])
-    print(f"\nDamped natural frequency:         f_d = {f_d:.2f} Hz")
 
     zeta, damping_peaks = calculate_damping(t_unif, gy_unif, f_d)   
     if zeta is not None:
         f_n = f_d / np.sqrt(1 - zeta**2)
-        print(f"Damping ratio:                  ζ = {zeta:.4f} ({zeta*100:.2f}%)")
-        print(f"Undamped natural frequency:     f_n = {f_n:.2f} Hz")
+        print(f"Damping ratio:                  ζ = {zeta:.4f} ({zeta*100:.1f}%)")
+        print(f"Damped natural frequency:       f_d = {f_d:.2f} Hz")
+        print(f"Undamped natural frequency:     f_n = {f_n:.2f} Hz\n")
 
     plot_results(t_unif, gy_unif, f, psd, f_d, s_max, zeta, damping_peaks, timestamp)
+
+    # End of runtime counting
+    now = datetime.now()
+    print(now.strftime("%d/%m/%Y %H:%M:%S"))
+    print("Total runtime: %s seconds\n" % (int(time.time() - start_time)))
