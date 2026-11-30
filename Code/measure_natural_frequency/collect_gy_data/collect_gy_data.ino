@@ -1,7 +1,7 @@
 /*
  * Collects Y-axis angular velocity data from BMI160's gyroscope.
  * The code is to be started by a Python file, which will then process the
- * collected data and find the freuency-domain response of th structure.
+ * collected data and find the frequency-domain response of the structure.
  */
 
 #include <BMI160Gen.h>
