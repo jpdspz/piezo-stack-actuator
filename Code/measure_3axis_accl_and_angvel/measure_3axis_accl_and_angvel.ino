@@ -1,6 +1,5 @@
 #include <BMI160Gen.h>
 
-const int select_pin = 10;
 const int i2c_addr = 0x68;
 const int accl_range = 2;       // (+/- 2g, 4g, 8g, or 16g)
 const int gyro_range = 250;     // (125, 250, 500, 1000, or 2000 deg/s)
