@@ -1,0 +1,25 @@
+30/11/2026 02:17:21
+
+Connecting to ESP32 on COM3...
+Sensor calibrated and ready for the measurement.
+
+>>> Starting 10.0 s recording of measurements. <<<
+
+Recording complete.
+
+>>> Starting frequency-domain analysis. <<<
+
+Analysis window: T = 10.0 s
+Number of samples: N = 1667
+Effective sampling rate: f_s = 166.70 Hz
+
+>>> Starting damping calculation. <<<
+
+Damping ratio:                  ζ = 0.0248 (2.5%)
+Damped natural frequency:       f_d = 7.28 Hz
+Undamped natural frequency:     f_n = 7.28 Hz
+
+>>> Generating time-domain and frequency-domain plots. <<<
+
+30/11/2026 02:17:58
+Total runtime: 37 seconds
