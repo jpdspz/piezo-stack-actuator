@@ -9,28 +9,24 @@
 
 const int I2C_ADDR = 0x68;                    // Sensor address               
 const int GYRO_RANGE = 125;                   // (125, 250, 500, 1000, or 2000 deg/s)
-const unsigned long SAMPLE_PERIOD_US = 5000;  // Sampling period in µs (approx. 200 Hz sampling rate)
+const unsigned long SAMPLE_PERIOD_US = 5000;  // Sampling period (µs)
 const int PIN_O1 = 18;                        // Optocoupler O1 output pin
 const int PIN_O2 = 19;                        // Optocoupler O2 output pin
+const float RES_FREQ = 7.28;                  // Excitation frequency (Hz)
+const unsigned long HALF_PERIOD_US = (unsigned long)(0.5 * 1E6/ RES_FREQ);  // Half-period (µs)
 
-// Target excitation frequency: set to measured undamped natural frequency fn (Hz)
-const float RES_FREQ = 7.28;
+// Piezo driving key timestamps (µs)
+const unsigned long t1 = 10;                                // Fase 1a: O2 ON alone (safety dead time)
+const unsigned long t2 = 10;                                // Fase 1b: O1 & O2 ON together to charge C1
+const unsigned long t3 = 50;                                // Fase 2a: O1 OFF first (safety dead time)
+const unsigned long t4 = 850;                               // Fase 2b: O1 & O2 OFF to turn Q1 on and charge the piezos
+const unsigned long t5 = 10;                                // Fase 3a: O2 ON first to turn Q1 off
+const unsigned long t6 = HALF_PERIOD_US - (t3 + t4 + t5);   // Fase 3b: charge retention interval
+const unsigned long t7 = 10;                                // Fase 4a: O2 ON first (safety dead time)
+const unsigned long t8 = 740;                               // Fase 4b: O1 & O2 ON to discharge piezos
+const unsigned long t0 = HALF_PERIOD_US - (t7 + t8);        // Fase 4c: discharged idle interval
 
-// Fixed hardware switching and safety dead-time intervals (us)
-const unsigned long t1 = 10;   // Fase 1a: O2 ON alone (tON + td)
-const unsigned long t2 = 10;   // Fase 1b: O1 & O2 ON (charge bootstrap C1)
-const unsigned long t3 = 50;   // Fase 2a: O1 OFF first (ts + td)
-const unsigned long t4 = 850;  // Fase 2b: O1 & O2 OFF (charge piezos)
-const unsigned long t5 = 10;   // Fase 3a: O2 ON (discharge gate of Q1)
-const unsigned long t7 = 10;   // Fase 4a: O2 ON first for safety (tON + td)
-const unsigned long t8 = 740;  // Fase 4b: O1 & O2 ON (discharge piezos)
-
-// Half-period T/2 = 500,000 / RES_FREQ -> computes retention (t6) and idle (t0) intervals
-const unsigned long HALF_PERIOD_US = (unsigned long)(500000.0 / RES_FREQ);
-const unsigned long t6 = HALF_PERIOD_US - t5;          // Fase 3b: charge retention interval
-const unsigned long t0 = HALF_PERIOD_US - (t7 + t8);   // Fase 4c: discharged idle interval
-
-// Experiment schedule (us)
+// Experiment key timestamps (µs)
 const unsigned long T_BASELINE_US = 2000000UL;   // 0 - 2 s: piezos off (baseline)
 const unsigned long T_EXCITE_US   = 12000000UL;  // 2 - 12 s: 10 s forced resonance
 const unsigned long T_TOTAL_US    = 20000000UL;  // 12 - 20 s: 8 s free ring-down
