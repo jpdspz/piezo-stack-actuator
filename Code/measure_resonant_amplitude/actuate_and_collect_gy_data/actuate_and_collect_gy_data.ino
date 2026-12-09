@@ -15,45 +15,45 @@ const int PIN_O2 = 19;                        // Optocoupler O2 output pin
 const float RES_FREQ = 7.28;                  // Excitation frequency (Hz)
 const unsigned long HALF_PERIOD_US = (unsigned long)(0.5 * 1E6/ RES_FREQ);  // Half-period (µs)
 
-// Piezo driving key timestamps (µs)
-const unsigned long t1 = 10;                                // Fase 1a: O2 ON alone (safety dead time)
-const unsigned long t2 = 10;                                // Fase 1b: O1 & O2 ON together to charge C1
-const unsigned long t3 = 50;                                // Fase 2a: O1 OFF first (safety dead time)
-const unsigned long t4 = 850;                               // Fase 2b: O1 & O2 OFF to turn Q1 on and charge the piezos
-const unsigned long t5 = 10;                                // Fase 3a: O2 ON first to turn Q1 off
-const unsigned long t6 = HALF_PERIOD_US - (t3 + t4 + t5);   // Fase 3b: charge retention interval
-const unsigned long t7 = 10;                                // Fase 4a: O2 ON first (safety dead time)
-const unsigned long t8 = 740;                               // Fase 4b: O1 & O2 ON to discharge piezos
-const unsigned long t0 = HALF_PERIOD_US - (t7 + t8);        // Fase 4c: discharged idle interval
+// Timing parameters of the piezo-switching state machine (µs)
+const unsigned long t1 = 10;                                // Phase 1a: O2 ON alone (safety dead time)
+const unsigned long t2 = 10;                                // Phase 1b: O1 & O2 ON together to charge C1
+const unsigned long t3 = 50;                                // Phase 2a: O1 OFF first (safety dead time)
+const unsigned long t4 = 850;                               // Phase 2b: O1 & O2 OFF to turn Q1 on and charge the piezos
+const unsigned long t5 = 10;                                // Phase 3a: O2 ON first to turn Q1 off
+const unsigned long t6 = HALF_PERIOD_US - (t3 + t4 + t5);   // Phase 3b: charge retention interval
+const unsigned long t7 = 10;                                // Phase 4a: O2 ON first (safety dead time)
+const unsigned long t8 = 740;                               // Phase 4b: O1 & O2 ON to discharge piezos
+const unsigned long t0 = HALF_PERIOD_US - (t7 + t8);        // Phase 4c: discharged idle interval
 
-// Experiment key timestamps (µs)
-const unsigned long T_BASELINE_US = 2000000UL;   // 0 - 2 s: piezos off (baseline)
-const unsigned long T_EXCITE_US   = 12000000UL;  // 2 - 12 s: 10 s forced resonance
-const unsigned long T_TOTAL_US    = 20000000UL;  // 12 - 20 s: 8 s free ring-down
+// Experiment schedule (µs)
+const unsigned long T_BASELINE_US = 2000000UL;   // 0 to 2 s: actuator off (baseline)
+const unsigned long T_EXCITE_US   = 12000000UL;  // 2 to 12 s: 10 s forced resonance
+const unsigned long T_TOTAL_US    = 20000000UL;  // 12 to 20 s: 8 s free decay
 
 enum PiezoState {
-  STATE_IDLE_BEFORE,
-  FASE_1A_O2_FIRST,
-  FASE_1B_CHARGE_C1,
-  FASE_2A_O1_OFF,
-  FASE_2B_CHARGE_PIEZOS,
-  FASE_3A_O2_CLAMP,
-  FASE_3B_HOLD_CHARGE,
-  FASE_4A_O2_SAFE,
-  FASE_4B_DISCHARGE_PIEZOS,
-  FASE_4C_IDLE_LOW,
-  STATE_CLAMPED_OFF
+  INITIAL_IDLE_STATE,
+  PHASE_1A_DEADTIME,
+  PHASE_1B_CHARGE_C1,
+  PHASE_2A_DEADTIME,
+  PHASE_2B_CHARGE_PIEZOS,
+  PHASE_3A_Q1_OFF,
+  PHASE_3B_HOLD_CHARGE,
+  PHASE_4A_DEADTIME,
+  PHASE_4B_DISCHARGE_PIEZOS,
+  PHASE_4C_DISCHARGED_IDLE,
+  FINAL_DISCHARGE_STATE
 };
 
 void setup() {
-  // Fase 0: Initialize control pins off before energizing
+  // Initialize control pins OFF before energizing
   pinMode(PIN_O1, OUTPUT);
   pinMode(PIN_O2, OUTPUT);
   digitalWrite(PIN_O1, LOW);
   digitalWrite(PIN_O2, LOW);
 
   Serial.begin(115200);   // Initialize serial communication
-  delay(500);             // Gives the BMI160 time to stabilize
+  delay(100);             // Gives the BMI160 time to stabilize
 
   // Initialize device
   BMI160.begin(BMI160GenClass::I2C_MODE, I2C_ADDR);
@@ -73,7 +73,7 @@ void loop() {
       unsigned long lastSampleUs = startTime;
       unsigned long stateStartUs = startTime;
       unsigned long stepDurationUs = 0;
-      PiezoState state = STATE_IDLE_BEFORE;
+      PiezoState state = INITIAL_IDLE_STATE;
 
       while (true) {
         unsigned long nowUs = micros();
@@ -81,72 +81,72 @@ void loop() {
         if (elapsedUs >= T_TOTAL_US) break;
 
         // -------------------------------------------------------------------
-        // Piezo switching state machine (2 s to 12 s)
+        // Piezo-switching state machine (2 s to 12 s)
         // -------------------------------------------------------------------
         if (elapsedUs >= T_BASELINE_US && elapsedUs < T_EXCITE_US) {
-          if (state == STATE_IDLE_BEFORE) {
-            // Fase 1a: Turn O2 ON first for safety
+          if (state == INITIAL_IDLE_STATE) {
+            // Phase 1a: Turn O2 ON first for safety
             digitalWrite(PIN_O2, HIGH);
             digitalWrite(PIN_O1, LOW);
-            state = FASE_1A_O2_FIRST;
+            state = PHASE_1A_DEADTIME;
             stateStartUs = nowUs;
             stepDurationUs = t1;
           } else if ((nowUs - stateStartUs) >= stepDurationUs) {
             stateStartUs = nowUs;
             switch (state) {
-              case FASE_1A_O2_FIRST:
-                // Fase 1b: Turn O1 ON to charge bootstrap capacitor C1
+              case PHASE_1A_DEADTIME:
+                // Phase 1b: Turn O1 ON to charge bootstrap capacitor C1
                 digitalWrite(PIN_O1, HIGH);
-                state = FASE_1B_CHARGE_C1;
+                state = PHASE_1B_CHARGE_C1;
                 stepDurationUs = t2;
                 break;
 
-              case FASE_1B_CHARGE_C1:
-              case FASE_4C_IDLE_LOW:
-                // Fase 2a: Turn O1 OFF first to isolate bootstrap circuit
+              case PHASE_1B_CHARGE_C1:
+              case PHASE_4C_DISCHARGED_IDLE:
+                // Phase 2a: Turn O1 OFF first to isolate bootstrap circuit
                 digitalWrite(PIN_O1, LOW);
-                state = FASE_2A_O1_OFF;
+                state = PHASE_2A_O1_OFF;
                 stepDurationUs = t3;
                 break;
 
-              case FASE_2A_O1_OFF:
-                // Fase 2b: Turn O2 OFF to turn Q1 ON and charge piezos
+              case PHASE_2A_O1_OFF:
+                // Phase 2b: Turn O2 OFF to turn Q1 ON and charge piezos
                 digitalWrite(PIN_O2, LOW);
-                state = FASE_2B_CHARGE_PIEZOS;
+                state = PHASE_2B_CHARGE_PIEZOS;
                 stepDurationUs = t4;
                 break;
 
-              case FASE_2B_CHARGE_PIEZOS:
-                // Fase 3a: Turn O2 ON to discharge Q1 gate and turn Q1 OFF
+              case PHASE_2B_CHARGE_PIEZOS:
+                // Phase 3a: Turn O2 ON to discharge Q1 gate and turn Q1 OFF
                 digitalWrite(PIN_O2, HIGH);
-                state = FASE_3A_O2_CLAMP;
+                state = PHASE_3A_Q1_OFF;
                 stepDurationUs = t5;
                 break;
 
-              case FASE_3A_O2_CLAMP:
-                // Fase 3b: Turn O2 OFF so piezos retain their charge
+              case PHASE_3A_Q1_OFF:
+                // Phase 3b: Turn O2 OFF so piezos retain their charge
                 digitalWrite(PIN_O2, LOW);
-                state = FASE_3B_HOLD_CHARGE;
+                state = PHASE_3B_HOLD_CHARGE;
                 stepDurationUs = t6;
                 break;
 
-              case FASE_3B_HOLD_CHARGE:
-                // Fase 4a: Turn O2 ON first for safety before discharging
+              case PHASE_3B_HOLD_CHARGE:
+                // Phase 4a: Turn O2 ON first for safety before discharging
                 digitalWrite(PIN_O2, HIGH);
-                state = FASE_4A_O2_SAFE;
+                state = PHASE_4A_DEADTIME;
                 stepDurationUs = t7;
                 break;
 
-              case FASE_4A_O2_SAFE:
-                // Fase 4b: Turn O1 ON alongside O2 to discharge piezos
+              case PHASE_4A_DEADTIME:
+                // Phase 4b: Turn O1 ON alongside O2 to discharge piezos
                 digitalWrite(PIN_O1, HIGH);
-                state = FASE_4B_DISCHARGE_PIEZOS;
+                state = PHASE_4B_DISCHARGE_PIEZOS;
                 stepDurationUs = t8;
                 break;
 
-              case FASE_4B_DISCHARGE_PIEZOS:
-                // Fase 4c: Keep O1 & O2 ON during discharged idle interval
-                state = FASE_4C_IDLE_LOW;
+              case PHASE_4B_DISCHARGE_PIEZOS:
+                // Phase 4c: Keep O1 & O2 ON during discharged idle interval
+                state = PHASE_4C_DISCHARGED_IDLE;
                 stepDurationUs = t0;
                 break;
 
@@ -154,17 +154,17 @@ void loop() {
                 break;
             }
           }
-        } else if (elapsedUs >= T_EXCITE_US && state != STATE_CLAMPED_OFF) {
-          // Safe shutdown at t = 12 s: hold O2 & O1 HIGH (Fase 4) so Q1 stays OFF
+        } else if (elapsedUs >= T_EXCITE_US && state != FINAL_DISCHARGE_STATE) {
+          // Safe shutdown at t = 12 s: hold O2 & O1 HIGH (Phase 4) so Q1 stays OFF
           // and piezos remain discharged to GND during the 12-20 s free decay
           digitalWrite(PIN_O2, HIGH);
           delayMicroseconds(t7);
           digitalWrite(PIN_O1, HIGH);
-          state = STATE_CLAMPED_OFF;
+          state = FINAL_DISCHARGE_STATE;
         }
 
         // -------------------------------------------------------------------
-        // Gyroscope acquisition (~200 Hz)
+        // Sensor data acquisition         
         // -------------------------------------------------------------------
         if ((nowUs - lastSampleUs) >= SAMPLE_PERIOD_US) {
           lastSampleUs += SAMPLE_PERIOD_US;
@@ -181,7 +181,7 @@ void loop() {
         }
       }
 
-      // Keep O1 & O2 HIGH at end of test to safely hold piezos discharged until HV supply is turned off
+      // Keep O1 & O2 HIGH at end of test to safely hold piezos discharged until high voltage supply is turned off
       digitalWrite(PIN_O2, HIGH);
       digitalWrite(PIN_O1, HIGH);
       Serial.println("END");  // Informs Python that the measurement is over
