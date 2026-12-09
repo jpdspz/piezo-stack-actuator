@@ -92,7 +92,7 @@ void loop() {
             stateStartUs = nowUs;
             stepDurationUs = t1;
           } else if ((nowUs - stateStartUs) >= stepDurationUs) {
-            stateStartUs = nowUs;
+            stateStartUs += stepDurationUs;
             switch (state) {
               case PHASE_1A_DEADTIME:
                 // Phase 1b: Turn O1 ON to charge bootstrap capacitor C1
@@ -105,11 +105,11 @@ void loop() {
               case PHASE_4C_DISCHARGED_IDLE:
                 // Phase 2a: Turn O1 OFF first to isolate bootstrap circuit
                 digitalWrite(PIN_O1, LOW);
-                state = PHASE_2A_O1_OFF;
+                state = PHASE_2A_DEADTIME;
                 stepDurationUs = t3;
                 break;
 
-              case PHASE_2A_O1_OFF:
+              case PHASE_2A_DEADTIME:
                 // Phase 2b: Turn O2 OFF to turn Q1 ON and charge piezos
                 digitalWrite(PIN_O2, LOW);
                 state = PHASE_2B_CHARGE_PIEZOS;
