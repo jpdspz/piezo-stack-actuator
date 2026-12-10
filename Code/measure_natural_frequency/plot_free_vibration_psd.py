@@ -1,6 +1,6 @@
 """
 Loads the experimental data from measure_natural_frequencyoutputs/ and plots the
-one-sided PSD up to the Nyquist frequency (~100 Hz).
+one-sided PSD up to the Nyquist frequency.
 """
 
 import os
