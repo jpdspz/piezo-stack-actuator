@@ -12,7 +12,7 @@ const int GYRO_RANGE = 125;                   // (125, 250, 500, 1000, or 2000 d
 const unsigned long SAMPLE_PERIOD_US = 5000;  // Sampling period (µs)
 const int PIN_O1 = 18;                        // Optocoupler O1 output pin
 const int PIN_O2 = 19;                        // Optocoupler O2 output pin
-const float RES_FREQ = 7.28;                  // Excitation frequency (Hz)
+const float RES_FREQ = 7.05;                  // Excitation frequency (Hz)
 const unsigned long HALF_PERIOD_US = (unsigned long)(0.5 * 1E6/ RES_FREQ);  // Half-period (µs)
 
 // Timing parameters of the piezo-switching state machine (µs)
