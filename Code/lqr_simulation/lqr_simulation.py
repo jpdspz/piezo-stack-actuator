@@ -13,16 +13,23 @@ where V_th is a deadband threshold to prevent switching chatter.
 """
 
 import os
+import time
 import glob
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy.signal import find_peaks
 from scipy.linalg import solve_continuous_are
 from scipy.integrate import solve_ivp
+from datetime import datetime
 
-DEFAULT_F_N = 7.28                  # Falback value for undamped natural frequency (Hz)
-DEFAULT_ZETA = 0.0250               # Fallback value for damping ratio (-)
-DEFAULT_THETA_DOT_SS_DEG = 25.0     # Fallback value for steady-state velocity θ̇_ss (deg/s) at 250 V
+# Start of runtime counting
+start_time = time.time()
+now = datetime.now()
+print(now.strftime("%d/%m/%Y %H:%M:%S"))
+
+DEFAULT_F_N = 7.27                  # Falback value for undamped natural frequency (Hz)
+DEFAULT_ZETA = 0.0190               # Fallback value for damping ratio (-)
+DEFAULT_THETA_DOT_SS_DEG = 1.88     # Fallback value for steady-state velocity θ̇_ss (deg/s) at 250 V
 V_MAX = 250.0                       # Maximum driving voltage (V)
 T_EXCITE_START = 2.0                # Start of piezo excitation in forced test (s)
 T_EXCITE_END = 12.0                 # End of piezo excitation in forced test (s)
@@ -32,7 +39,7 @@ DT_OUT = 0.001                      # Simulation time step (s)
 
 # LQR tuning
 Q = np.diag([1.0, 1.0])             # State-weighting matrix Q = diag(q1, q2)
-R = np.array([[1.0]])               # Control-effort-weighting scalar R
+R = np.array([[7.5e-9]])            # Control-effort-weighting scalar R
 
 BASE_CODE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FREE_VIB_DIR = os.path.join(BASE_CODE_DIR, "measure_natural_frequency", "outputs")
@@ -50,7 +57,8 @@ def load_experimental_parameters():
     f_n = DEFAULT_F_N
     zeta = DEFAULT_ZETA
     theta_dot_ss_deg = DEFAULT_THETA_DOT_SS_DEG
-    exp_decay_t, exp_decay_gy = None, None
+    exp_full_t, exp_full_gy = None, None
+    exp_decay_t, exp_decay_gy = None, None    
 
     forced_csvs = sorted(glob.glob(os.path.join(FORCED_RES_DIR, "resonant_amp_*.csv")))
     if forced_csvs:
@@ -58,6 +66,10 @@ def load_experimental_parameters():
         t_s = data[:, 0] * 0.001
         gy = data[:, 1]
         gy = gy - np.mean(gy[t_s < (T_EXCITE_START - 0.2)])
+
+        # Store full 0-20 s forced-resonance time series
+        exp_full_t = t_s
+        exp_full_gy = gy
 
         # Damped natural frequency (f_d) from PSD
         T = t_s[-1]
@@ -75,7 +87,7 @@ def load_experimental_parameters():
         mask_ss = (t_s >= 7.9) & (t_s <= (T_EXCITE_END - 0.1))
         t_ss = t_s[mask_ss]
         gy_ss = gy[mask_ss]
-        min_dist_ss = max(1, int((0.75 / f_d) / (t_ss[1] - t_ss[0])))
+        min_dist_ss = max(1, int((0.75 / DEFAULT_F_N) / (t_ss[1] - t_ss[0])))
         pos_p, _ = find_peaks(gy_ss, distance=min_dist_ss)
         neg_p, _ = find_peaks(-gy_ss, distance=min_dist_ss)
         theta_dot_ss_deg = float(0.5 * (np.mean(gy_ss[pos_p]) - np.mean(gy_ss[neg_p])))
@@ -91,12 +103,41 @@ def load_experimental_parameters():
             zeta = float(delta / np.sqrt((2.0 * np.pi) ** 2 + delta ** 2))
             f_n = float(f_d / np.sqrt(1.0 - zeta ** 2))
 
+        # Align t = 0 fom the experimental signal with the first positive velocity peak of the simulations
         mask_dec = t_s >= T_EXCITE_END
-        exp_decay_t = t_s[mask_dec] - T_EXCITE_END
-        exp_decay_gy = gy[mask_dec]
+        t_dec_raw = t_s[mask_dec]
+        gy_dec_raw = gy[mask_dec]
+        min_dist_align = max(1, int((0.5 / DEFAULT_F_N) / (t_dec_raw[1] - t_dec_raw[0])))
+        dec_peaks, _ = find_peaks(gy_dec_raw, distance=min_dist_align)
+        t0_peak = t_dec_raw[dec_peaks[0]] if len(dec_peaks) > 0 else T_EXCITE_END
+
+        mask_aligned = t_s >= t0_peak
+        exp_decay_t = t_s[mask_aligned] - t0_peak
+        exp_decay_gy = gy[mask_aligned]
+
+        T_dec = exp_decay_t[-1]
+        N_dec = len(exp_decay_t)
+        t_u = np.linspace(0, T_dec, N_dec)
+        gy_u = np.interp(t_u, exp_decay_t, exp_decay_gy)
+        f_s = N_dec / T_dec
+        X = np.fft.rfft(gy_u, N_dec * 16)
+        freqs = np.fft.rfftfreq(N_dec * 16, d=1.0 / f_s)
+        psd = (np.abs(X) ** 2) / (N_dec * f_s)
+        valid = freqs > 0.5
+        f_d = freqs[valid][np.argmax(psd[valid])]
+
+        x_dec = np.abs(gy_u)
+        min_dist_dec = max(1, int((0.35 / f_d) / (t_u[1] - t_u[0])))
+        peaks, _ = find_peaks(x_dec, distance=min_dist_dec, prominence=0.05 * np.max(x_dec))
+        if len(peaks) >= 6:
+            m = min(4, (len(peaks) - 1) // 2)
+            delta = (1.0 / m) * np.log(x_dec[peaks[0]] / x_dec[peaks[2 * m]])
+            zeta = float(delta / np.sqrt((2.0 * np.pi) ** 2 + delta ** 2))
+            f_n = float(f_d / np.sqrt(1.0 - zeta ** 2))
+
     print(f"Experimentally obtained parameters: f_n = {f_n:.2f} Hz, ζ = {zeta:.4f}, θ̇_ss = {theta_dot_ss_deg:.2f} deg/s")
 
-    return f_n, zeta, theta_dot_ss_deg, (exp_decay_t, exp_decay_gy)
+    return f_n, zeta, theta_dot_ss_deg, (exp_decay_t, exp_decay_gy), (exp_full_t, exp_full_gy)
 
 
 def build_system_matrices(f_n, zeta, theta_dot_ss_deg, v_max):
@@ -243,71 +284,93 @@ def print_metrics(results, theta_dot_ss_deg):
     print("=" * 88 + "\n")
 
 
-def generate_figures(results, exp_decay=None):
+def generate_figures(results, exp_decay=None, exp_full=None):
     plt.style.use("classic")
+    plt.rcParams.update({
+        "font.family": "serif",
+        "font.serif": ["Times New Roman"],
+        "mathtext.fontset": "stix",
+        "axes.labelsize": 14,
+        "xtick.labelsize": 12,
+        "ytick.labelsize": 12,
+        "legend.fontsize": 9.5,
+    })
     t = results["t"]
+    t_plot_max = 2.0
 
-    # Angular displacement and angular velocity comparison
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(7.5, 6.8), sharex=True)
+    # Forced-resonance plot (20 s)
+    if exp_full is not None and exp_full[0] is not None:
+        fig_res, ax_res = plt.subplots(figsize=(6.5, 5.2))
+        ax_res.grid(True, dashes=(2, 3), linewidth=0.6)
+        ax_res.plot(exp_full[0], exp_full[1], color="tab:blue", linewidth=1.0, label=r"$\omega_y(t)$")
+        ax_res.axvline(T_EXCITE_START, color="k", dashes=(5, 4), linewidth=1.1, label="Excitation window")
+        ax_res.axvline(T_EXCITE_END, color="k", dashes=(5, 4), linewidth=1.1)
+        ax_res.set_xlabel(r"$t\;\;[\mathrm{s}]$", fontsize=14, fontname="Times New Roman")
+        ax_res.set_ylabel(r"$\omega_y(t)\;\;[\mathrm{deg/s}]$", fontsize=14, fontname="Times New Roman")
+        ax_res.set_xlim([0, exp_full[0][-1]])
+        ax_res.legend(loc="lower right", prop={"family": "Times New Roman", "size": 9.5})
+        for label in ax_res.get_xticklabels() + ax_res.get_yticklabels():
+            label.set_fontname("Times New Roman")
+        plt.tight_layout()
+        res_path = os.path.join(OUTPUT_DIR, "forced_resonance_response.jpg")
+        plt.savefig(res_path, dpi=300)
+        print(f"Saved forced-resonance figure to:\n- {res_path}\n")
 
+    # Control voltage waveforms u(t) and angular velocity response comparison
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(6.5, 5.2), sharex=True)
+
+    # Top panel: Control voltage waveforms u(t)
     ax1.grid(True)
-    ax1.plot(t, np.rad2deg(results["unctrl"]["x"][0]), color="gray", linestyle="--", linewidth=1.2, label="Uncontrolled")
-    ax1.plot(t, np.rad2deg(results["cont"]["x"][0]), color="tab:blue", linewidth=1.5, label="Continuous LQR")
-    ax1.plot(t, np.rad2deg(results["sw"]["x"][0]), color="tab:red", linewidth=1.3, label="Switching LQR (0–250 V)")
-    ax1.set_ylabel(r"$\theta(t)\;\;[\mathrm{deg}]$", fontsize=14)
+    ax1.axhline(V_MAX, color="#969595", dashes=(4.5, 4), linestyle="--", linewidth=1.0, label=r"$V_{\max}$/-$V_{\max}$")
+    ax1.axhline(-V_MAX, color="#969595", dashes=(4.5, 4), linestyle="--", linewidth=1.0)
+    ax1.plot(t, results["cont"]["u"], color="tab:blue", linewidth=1.4, label="Continuous LQR")
+    ax1.plot(t, results["sw"]["u"], color="tab:red", linewidth=1.1, alpha=0.85, label="Switching LQR")
+    ax1.set_ylabel(r"$u(t)\;\;[\mathrm{V}]$", fontsize=14)
+    ax1.set_ylim([-300, 300])
     ax1.legend(loc="upper right", fontsize=10)
     ax1.tick_params(labelsize=12)
 
+    # Bottom panel: Angular velocity response
     ax2.grid(True)
     if exp_decay is not None and exp_decay[0] is not None:
-        ax2.plot(exp_decay[0], exp_decay[1], color="black", alpha=0.35, linewidth=1.0, label="Exp. free decay")
-    ax2.plot(t, np.rad2deg(results["unctrl"]["x"][1]), color="gray", linestyle="--", linewidth=1.2, label="Uncontrolled")
+        ax2.plot(exp_decay[0], exp_decay[1], color="#A8A6A6", alpha=0.65, linewidth=1.5, label="Experimental")
+    ax2.plot(t, np.rad2deg(results["unctrl"]["x"][1]), color="#2e7d32", dashes=(4.5, 4), linestyle="--", linewidth=1.3, label="Uncontrolled")
     ax2.plot(t, np.rad2deg(results["cont"]["x"][1]), color="tab:blue", linewidth=1.5, label="Continuous LQR")
-    ax2.plot(t, np.rad2deg(results["sw"]["x"][1]), color="tab:red", linewidth=1.3, label="Switching LQR (0–250 V)")
+    ax2.plot(t, np.rad2deg(results["sw"]["x"][1]), color="tab:red", linewidth=1.3, label="Switching LQR")
     ax2.set_ylabel(r"$\dot{\theta}(t)\;\;[\mathrm{deg/s}]$", fontsize=14)
     ax2.set_xlabel(r"$t\;\;[\mathrm{s}]$", fontsize=14)
-    ax2.set_xlim([0, T_SIM])
+    ax2.set_xlim([0, t_plot_max])
+    ax2.set_ylim([-2.5, 2.5])
     ax2.legend(loc="upper right", fontsize=10)
     ax2.tick_params(labelsize=12)
-
+    
     plt.tight_layout()
-    fig1_path = os.path.join(OUTPUT_DIR, "modal_states_comparison.jpg")
-    plt.savefig(fig1_path, dpi=300)
+    fig_path = os.path.join(OUTPUT_DIR, "closed_loop_lqr_comparison.jpg")
+    plt.savefig(fig_path, dpi=300)
 
-    # Control voltage waveforms u(t)
-    fig2, ax3 = plt.subplots(figsize=(7.5, 3.6))
-    ax3.grid(True)
-    ax3.plot(t, results["cont"]["u"], color="tab:blue", linewidth=1.4, label=r"Continuous LQR $u_{\mathrm{LQR}}(t)$")
-    ax3.plot(t, results["sw"]["u"], color="tab:red", linewidth=1.1, alpha=0.85, label=r"Switching LQR $u_{\mathrm{sw}}(t) \in \{0, 250\,\mathrm{V}\}$")
-    ax3.axhline(V_MAX, color="k", linestyle=":", linewidth=1.0, label=r"$V_{\max} = 200\,\mathrm{V}$")
-    ax3.set_ylabel(r"$u(t)\;\;[\mathrm{V}]$", fontsize=14)
-    ax3.set_xlabel(r"$t\;\;[\mathrm{s}]$", fontsize=14)
-    ax3.set_xlim([0, min(3.0, T_SIM)])
-    ax3.legend(loc="upper right", fontsize=10)
-    ax3.tick_params(labelsize=12)
-
-    plt.tight_layout()
-    fig2_path = os.path.join(OUTPUT_DIR, "control_voltage_waveforms.jpg")
-    plt.savefig(fig2_path, dpi=300)
-
-    print(f"Saved figures to:\n- {fig1_path}\n- {fig2_path}\n")
+    print(f"Saved figure to:\n- {fig_path}\n")
     plt.show()
     plt.close("all")
 
 
 # Main execution
 if __name__ == "__main__":
-    f_n, zeta, theta_dot_ss_deg, exp_decay = load_experimental_parameters()
+    f_n, zeta, theta_dot_ss_deg, exp_decay, exp_full = load_experimental_parameters()
     A, B, omega_n, theta_dot_ss_rad = build_system_matrices(f_n, zeta, theta_dot_ss_deg, V_MAX)
     K, P = compute_lqr_gain(A, B, Q, R)
 
-    print(f"Calibrated input gain:        b_u = {B[1, 0]:.4f} rad/(s^2*V)")
-    print(f"Optimal LQR gain vector:      K = [{K[0, 0]:.4f}, {K[0, 1]:.4f}]")
+    print(f"\nExperimentally calibrated actuator gain:  b_u = {B[1, 0]:.4f} rad/(s²V)")
+    print(f"State-weighting matrix:                     Q   = [{Q[0, 0]:.2f}, {Q[1, 1]:.2f}]")
+    print(f"Control-effort-weighting term:              R   = {R[0, 0]:.2e}")
+    print(f"Optimal LQR gain vector:                    K   = [{K[0, 0]:.2f}, {K[0, 1]:.2f}]")
 
     # Initial state: zero displacement, peak angular velocity
     x0 = np.array([0.0, theta_dot_ss_rad])
 
     results = simulate_scenarios(A, B, K, x0, V_MAX, V_TH, T_SIM, DT_OUT)
     print_metrics(results, theta_dot_ss_deg)
-    generate_figures(results, exp_decay)
+    generate_figures(results, exp_decay, exp_full)
     
+now = datetime.now()
+print(now.strftime("%d/%m/%Y %H:%M:%S"))
+print("Total runtime: %s seconds\n" % (int(time.time() - start_time)))
