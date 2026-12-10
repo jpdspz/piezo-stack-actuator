@@ -22,7 +22,7 @@ from scipy.integrate import solve_ivp
 
 DEFAULT_F_N = 7.28                  # Falback value for undamped natural frequency (Hz)
 DEFAULT_ZETA = 0.0250               # Fallback value for damping ratio (-)
-DEFAULT_THETA_DOT_SS_DEG = 25.0     # Fallback value for steady-state velocity Θ̇_ss (deg/s) at 250 V
+DEFAULT_THETA_DOT_SS_DEG = 25.0     # Fallback value for steady-state velocity θ̇_ss (deg/s) at 250 V
 V_MAX = 250.0                       # Maximum driving voltage (V)
 T_EXCITE_START = 2.0                # Start of piezo excitation in forced test (s)
 T_EXCITE_END = 12.0                 # End of piezo excitation in forced test (s)
@@ -30,9 +30,7 @@ V_TH = 5.0                          # Deadband threshold voltage (V) to prevent 
 T_SIM = 8.0                         # Post-excitation free-decay window (s)
 DT_OUT = 0.001                      # Simulation time step (s)
 
-# =============================================================================
 # LQR tuning
-# =============================================================================
 Q = np.diag([1.0, 1.0])             # State-weighting matrix Q = diag(q1, q2)
 R = np.array([[1.0]])               # Control-effort-weighting scalar R
 
@@ -42,6 +40,7 @@ FORCED_RES_DIR = os.path.join(BASE_CODE_DIR, "measure_resonant_amplitude", "outp
 
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "outputs")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
+
 
 def load_experimental_parameters():
     """
@@ -98,3 +97,217 @@ def load_experimental_parameters():
     print(f"Experimentally obtained parameters: f_n = {f_n:.2f} Hz, ζ = {zeta:.4f}, θ̇_ss = {theta_dot_ss_deg:.2f} deg/s")
 
     return f_n, zeta, theta_dot_ss_deg, (exp_decay_t, exp_decay_gy)
+
+
+def build_system_matrices(f_n, zeta, theta_dot_ss_deg, v_max):
+    """
+    Build the state-space system matrices A and B from experimental data.
+    """
+    omega_n = 2.0 * np.pi * f_n                                 # Natural angular frequency (rad/s)
+    theta_dot_ss_rad = np.deg2rad(theta_dot_ss_deg)             # Resonant steady-state peak amplitude (rad/s)
+    b_u = (np.pi * zeta * omega_n * theta_dot_ss_rad) / v_max   # Modal actuator gain
+
+    A = np.array([
+        [0.0, 1.0],
+        [-omega_n**2, -2.0 * zeta * omega_n]
+    ])
+    B = np.array([
+        [0.0],
+        [b_u]
+    ])
+    return A, B, omega_n, theta_dot_ss_rad
+
+
+def compute_lqr_gain(A, B, Q, R):
+    """Solve the algebraic Riccati equation for optimal gain K."""
+    P = solve_continuous_are(A, B, Q, R)
+    K = np.linalg.inv(R) @ B.T @ P
+    return K, P
+
+
+def simulate_scenarios(A, B, K, x0, v_max, v_th, t_sim, dt_out):
+    """Solve the differential equation of motion to find the system response
+    for scenarios (i), (ii), and (iii) starting from a common initial state x0."""
+    t_eval = np.arange(0.0, t_sim + dt_out, dt_out)
+
+    # Scenario (i): Uncontrolled (u = 0)
+    sol_unctrl = solve_ivp(
+        fun=lambda t, x: A @ x,
+        t_span=(0.0, t_sim),
+        y0=x0,
+        t_eval=t_eval,
+        rtol=1e-8,
+        atol=1e-10
+    )
+    u_unctrl = np.zeros_like(t_eval)
+
+    # Scenario (ii): continuous LQR (u = -K @ x)
+    A_cl = A - B @ K
+    sol_cont = solve_ivp(
+        fun=lambda t, x: A_cl @ x,
+        t_span=(0.0, t_sim),
+        y0=x0,
+        t_eval=t_eval,
+        rtol=1e-8,
+        atol=1e-10
+    )
+    u_cont = -(K @ sol_cont.y).flatten()
+
+    # Scenario (iii): hardware-constrained switching LQR (u = {0 if u_LQR ≤ V_th, V_max if u_LQR > V_th}),
+    dt_sw = 0.0002  # 0.2 ms internal fixed step
+    n_steps = int(np.round(t_sim / dt_sw))
+    t_sw_full = np.linspace(0.0, t_sim, n_steps + 1)
+    x_sw_full = np.zeros((2, n_steps + 1))
+    u_sw_full = np.zeros(n_steps + 1)
+
+    x_curr = x0.copy()
+    x_sw_full[:, 0] = x_curr
+    B_vec = B.flatten()
+
+    for i in range(n_steps):
+        u_lqr_cmd = float(-(K @ x_curr)[0])
+
+        # Unipolar comparator rule
+        u_curr = v_max if u_lqr_cmd > v_th else 0.0
+        u_sw_full[i] = u_curr
+
+        # Single RK4 step with piecewise-constant u_curr
+        k1 = A @ x_curr + B_vec * u_curr
+        k2 = A @ (x_curr + 0.5 * dt_sw * k1) + B_vec * u_curr
+        k3 = A @ (x_curr + 0.5 * dt_sw * k2) + B_vec * u_curr
+        k4 = A @ (x_curr + dt_sw * k3) + B_vec * u_curr
+        x_curr = x_curr + (dt_sw / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+        x_sw_full[:, i + 1] = x_curr
+
+    u_sw_full[-1] = u_curr
+
+    stride = int(np.round(dt_out / dt_sw))
+    x_sw = x_sw_full[:, ::stride]
+    u_sw = u_sw_full[::stride]
+
+    return {
+        "t": t_eval,
+        "unctrl": {"x": sol_unctrl.y, "u": u_unctrl},
+        "cont": {"x": sol_cont.y, "u": u_cont},
+        "sw": {"x": x_sw, "u": u_sw},
+    }
+
+
+def compute_settling_time(t, signal, initial_amp, tol=0.02):
+    """Compute settling time t_s (last instant |signal(t)| exceeds tol * initial_amp)."""
+    threshold = tol * initial_amp
+    outside = np.where(np.abs(signal) > threshold)[0]
+    if len(outside) == 0:
+        return 0.0
+    last_idx = outside[-1]
+    if last_idx >= len(t) - 1:
+        return None
+    return float(t[last_idx])
+
+
+def print_metrics(results, theta_dot_ss_deg):
+    """Print formatted performance metrics."""
+    t = results["t"]
+    scenarios = [
+        ("Scenario (i): uncontrolled", results["unctrl"]),
+        ("Scenario (ii): continuous LQR", results["cont"]),
+        ("Scenario (iii): switching LQR", results["sw"]),
+    ]
+
+    ts2_base = compute_settling_time(t, np.rad2deg(results["unctrl"]["x"][1]), theta_dot_ss_deg, 0.02)
+
+    print("\n" + "=" * 88)
+    print("Closed-loop vibration suppression performance summary")
+    print("=" * 88)
+    header = f"{'Control strategy':<30} | {'ts,5% (s)':<10} | {'ts,2% (s)':<10} | {'Red. 2%':<9} | {'|u|_max (V)':<11} | {'Switches'}"
+    print(header)
+    print("-" * 88)
+
+    for name, data in scenarios:
+        vel_deg = np.rad2deg(data["x"][1])
+        u = data["u"]
+        ts5 = compute_settling_time(t, vel_deg, theta_dot_ss_deg, 0.05)
+        ts2 = compute_settling_time(t, vel_deg, theta_dot_ss_deg, 0.02)
+        u_max = np.max(np.abs(u))
+        n_switches = int(np.sum(np.diff(u > 0.5 * V_MAX) != 0))
+
+        ts5_str = f"{ts5:.3f}" if ts5 is not None else f">{t[-1]:.1f}"
+        ts2_str = f"{ts2:.3f}" if ts2 is not None else f">{t[-1]:.1f}"
+
+        if ts2 is not None and ts2_base is not None and ts2_base > 0:
+            red_str = f"{(1.0 - ts2 / ts2_base) * 100.0:.1f}%"
+        else:
+            red_str = "---"
+
+        print(f"{name:<30} | {ts5_str:<10} | {ts2_str:<10} | {red_str:<9} | {u_max:<11.1f} | {n_switches}")
+    print("=" * 88 + "\n")
+
+
+def generate_figures(results, exp_decay=None):
+    plt.style.use("classic")
+    t = results["t"]
+
+    # Angular displacement and angular velocity comparison
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(7.5, 6.8), sharex=True)
+
+    ax1.grid(True)
+    ax1.plot(t, np.rad2deg(results["unctrl"]["x"][0]), color="gray", linestyle="--", linewidth=1.2, label="Uncontrolled")
+    ax1.plot(t, np.rad2deg(results["cont"]["x"][0]), color="tab:blue", linewidth=1.5, label="Continuous LQR")
+    ax1.plot(t, np.rad2deg(results["sw"]["x"][0]), color="tab:red", linewidth=1.3, label="Switching LQR (0–250 V)")
+    ax1.set_ylabel(r"$\theta(t)\;\;[\mathrm{deg}]$", fontsize=14)
+    ax1.legend(loc="upper right", fontsize=10)
+    ax1.tick_params(labelsize=12)
+
+    ax2.grid(True)
+    if exp_decay is not None and exp_decay[0] is not None:
+        ax2.plot(exp_decay[0], exp_decay[1], color="black", alpha=0.35, linewidth=1.0, label="Exp. free decay")
+    ax2.plot(t, np.rad2deg(results["unctrl"]["x"][1]), color="gray", linestyle="--", linewidth=1.2, label="Uncontrolled")
+    ax2.plot(t, np.rad2deg(results["cont"]["x"][1]), color="tab:blue", linewidth=1.5, label="Continuous LQR")
+    ax2.plot(t, np.rad2deg(results["sw"]["x"][1]), color="tab:red", linewidth=1.3, label="Switching LQR (0–250 V)")
+    ax2.set_ylabel(r"$\dot{\theta}(t)\;\;[\mathrm{deg/s}]$", fontsize=14)
+    ax2.set_xlabel(r"$t\;\;[\mathrm{s}]$", fontsize=14)
+    ax2.set_xlim([0, T_SIM])
+    ax2.legend(loc="upper right", fontsize=10)
+    ax2.tick_params(labelsize=12)
+
+    plt.tight_layout()
+    fig1_path = os.path.join(OUTPUT_DIR, "modal_states_comparison.jpg")
+    plt.savefig(fig1_path, dpi=300)
+
+    # Control voltage waveforms u(t)
+    fig2, ax3 = plt.subplots(figsize=(7.5, 3.6))
+    ax3.grid(True)
+    ax3.plot(t, results["cont"]["u"], color="tab:blue", linewidth=1.4, label=r"Continuous LQR $u_{\mathrm{LQR}}(t)$")
+    ax3.plot(t, results["sw"]["u"], color="tab:red", linewidth=1.1, alpha=0.85, label=r"Switching LQR $u_{\mathrm{sw}}(t) \in \{0, 250\,\mathrm{V}\}$")
+    ax3.axhline(V_MAX, color="k", linestyle=":", linewidth=1.0, label=r"$V_{\max} = 200\,\mathrm{V}$")
+    ax3.set_ylabel(r"$u(t)\;\;[\mathrm{V}]$", fontsize=14)
+    ax3.set_xlabel(r"$t\;\;[\mathrm{s}]$", fontsize=14)
+    ax3.set_xlim([0, min(3.0, T_SIM)])
+    ax3.legend(loc="upper right", fontsize=10)
+    ax3.tick_params(labelsize=12)
+
+    plt.tight_layout()
+    fig2_path = os.path.join(OUTPUT_DIR, "control_voltage_waveforms.jpg")
+    plt.savefig(fig2_path, dpi=300)
+
+    print(f"Saved figures to:\n- {fig1_path}\n- {fig2_path}\n")
+    plt.show()
+    plt.close("all")
+
+
+# Main execution
+if __name__ == "__main__":
+    f_n, zeta, theta_dot_ss_deg, exp_decay = load_experimental_parameters()
+    A, B, omega_n, theta_dot_ss_rad = build_system_matrices(f_n, zeta, theta_dot_ss_deg, V_MAX)
+    K, P = compute_lqr_gain(A, B, Q, R)
+
+    print(f"Calibrated input gain:        b_u = {B[1, 0]:.4f} rad/(s^2*V)")
+    print(f"Optimal LQR gain vector:      K = [{K[0, 0]:.4f}, {K[0, 1]:.4f}]")
+
+    # Initial state: zero displacement, peak angular velocity
+    x0 = np.array([0.0, theta_dot_ss_rad])
+
+    results = simulate_scenarios(A, B, K, x0, V_MAX, V_TH, T_SIM, DT_OUT)
+    print_metrics(results, theta_dot_ss_deg)
+    generate_figures(results, exp_decay)
+    
