@@ -39,7 +39,7 @@ DT_OUT = 0.001                      # Simulation time step (s)
 
 # LQR tuning
 Q = np.diag([1.0, 1.0])             # State-weighting matrix Q = diag(q1, q2)
-R = np.array([[7.5e-9]])            # Control-effort-weighting scalar R
+R = np.array([[1.25e-8]])               # Control-effort-weighting scalar R
 
 BASE_CODE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FREE_VIB_DIR = os.path.join(BASE_CODE_DIR, "measure_natural_frequency", "outputs")
@@ -57,8 +57,7 @@ def load_experimental_parameters():
     f_n = DEFAULT_F_N
     zeta = DEFAULT_ZETA
     theta_dot_ss_deg = DEFAULT_THETA_DOT_SS_DEG
-    exp_full_t, exp_full_gy = None, None
-    exp_decay_t, exp_decay_gy = None, None    
+    exp_decay_t, exp_decay_gy = None, None
 
     forced_csvs = sorted(glob.glob(os.path.join(FORCED_RES_DIR, "resonant_amp_*.csv")))
     if forced_csvs:
@@ -66,10 +65,6 @@ def load_experimental_parameters():
         t_s = data[:, 0] * 0.001
         gy = data[:, 1]
         gy = gy - np.mean(gy[t_s < (T_EXCITE_START - 0.2)])
-
-        # Store full 0-20 s forced-resonance time series
-        exp_full_t = t_s
-        exp_full_gy = gy
 
         # Damped natural frequency (f_d) from PSD
         T = t_s[-1]
@@ -137,7 +132,7 @@ def load_experimental_parameters():
 
     print(f"Experimentally obtained parameters: f_n = {f_n:.2f} Hz, ζ = {zeta:.4f}, θ̇_ss = {theta_dot_ss_deg:.2f} deg/s")
 
-    return f_n, zeta, theta_dot_ss_deg, (exp_decay_t, exp_decay_gy), (exp_full_t, exp_full_gy)
+    return f_n, zeta, theta_dot_ss_deg, (exp_decay_t, exp_decay_gy)
 
 
 def build_system_matrices(f_n, zeta, theta_dot_ss_deg, v_max):
@@ -284,7 +279,7 @@ def print_metrics(results, theta_dot_ss_deg):
     print("=" * 88 + "\n")
 
 
-def generate_figures(results, exp_decay=None, exp_full=None):
+def generate_figures(results, exp_decay=None):
     plt.style.use("classic")
     plt.rcParams.update({
         "font.family": "serif",
@@ -297,24 +292,6 @@ def generate_figures(results, exp_decay=None, exp_full=None):
     })
     t = results["t"]
     t_plot_max = 2.0
-
-    # Forced-resonance plot (20 s)
-    if exp_full is not None and exp_full[0] is not None:
-        fig_res, ax_res = plt.subplots(figsize=(6.5, 5.2))
-        ax_res.grid(True, dashes=(2, 3), linewidth=0.6)
-        ax_res.plot(exp_full[0], exp_full[1], color="tab:blue", linewidth=1.0, label=r"$\omega_y(t)$")
-        ax_res.axvline(T_EXCITE_START, color="k", dashes=(5, 4), linewidth=1.1, label="Excitation window")
-        ax_res.axvline(T_EXCITE_END, color="k", dashes=(5, 4), linewidth=1.1)
-        ax_res.set_xlabel(r"$t\;\;[\mathrm{s}]$", fontsize=14, fontname="Times New Roman")
-        ax_res.set_ylabel(r"$\omega_y(t)\;\;[\mathrm{deg/s}]$", fontsize=14, fontname="Times New Roman")
-        ax_res.set_xlim([0, exp_full[0][-1]])
-        ax_res.legend(loc="lower right", prop={"family": "Times New Roman", "size": 9.5})
-        for label in ax_res.get_xticklabels() + ax_res.get_yticklabels():
-            label.set_fontname("Times New Roman")
-        plt.tight_layout()
-        res_path = os.path.join(OUTPUT_DIR, "forced_resonance_response.jpg")
-        plt.savefig(res_path, dpi=300)
-        print(f"Saved forced-resonance figure to:\n- {res_path}\n")
 
     # Control voltage waveforms u(t) and angular velocity response comparison
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(6.5, 5.2), sharex=True)
@@ -355,7 +332,7 @@ def generate_figures(results, exp_decay=None, exp_full=None):
 
 # Main execution
 if __name__ == "__main__":
-    f_n, zeta, theta_dot_ss_deg, exp_decay, exp_full = load_experimental_parameters()
+    f_n, zeta, theta_dot_ss_deg, exp_decay = load_experimental_parameters()
     A, B, omega_n, theta_dot_ss_rad = build_system_matrices(f_n, zeta, theta_dot_ss_deg, V_MAX)
     K, P = compute_lqr_gain(A, B, Q, R)
 
@@ -369,7 +346,7 @@ if __name__ == "__main__":
 
     results = simulate_scenarios(A, B, K, x0, V_MAX, V_TH, T_SIM, DT_OUT)
     print_metrics(results, theta_dot_ss_deg)
-    generate_figures(results, exp_decay, exp_full)
+    generate_figures(results, exp_decay)
     
 now = datetime.now()
 print(now.strftime("%d/%m/%Y %H:%M:%S"))
