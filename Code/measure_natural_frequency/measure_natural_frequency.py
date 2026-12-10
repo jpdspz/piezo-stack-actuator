@@ -192,6 +192,15 @@ def plot_results(t, gy, f, psd, f_d, s_max, zeta, damping_peaks, timestamp):
     print(">>> Generating time-domain and frequency-domain plots. <<<\n")
 
     plt.style.use('classic')
+    plt.rcParams.update({
+        "font.family": "serif",
+        "font.serif": ["Times New Roman"],
+        "mathtext.fontset": "stix",
+        "axes.labelsize": 14,
+        "xtick.labelsize": 12,
+        "ytick.labelsize": 12,
+        "legend.fontsize": 11,
+    })
 
     # Plot 1: Time domain
     lim_y_t = 1.15 * np.max(np.abs(gy))
@@ -221,7 +230,7 @@ def plot_results(t, gy, f, psd, f_d, s_max, zeta, damping_peaks, timestamp):
     if damping_peaks is not None:
         plt.plot(t[damping_peaks], gy[damping_peaks], 'r^', markersize=8,
                  markeredgecolor='black', label=r'Log-dec peaks ($x_1, x_{m+1}$)')
-        plt.legend(loc='lower right', fontsize=11, numpoints=1)
+        plt.legend(loc='lower right', fontsize=13, numpoints=1)
 
     plt.tight_layout()
     plt.savefig(os.path.join(OUTPUT_DIR, f'time_resp_{timestamp}.jpg'), dpi=200)

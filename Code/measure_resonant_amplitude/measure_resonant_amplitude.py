@@ -189,37 +189,47 @@ def plot_results(t, gy, f, psd, f_d, s_max, theta_dot_ss_deg, zeta, damping_peak
     print(">>> Generating time-domain and frequency-domain plots. <<<\n")
 
     plt.style.use('classic')
+    plt.rcParams.update({
+        "font.family": "serif",
+        "font.serif": ["Times New Roman"],
+        "mathtext.fontset": "stix",
+        "axes.labelsize": 14,
+        "xtick.labelsize": 12,
+        "ytick.labelsize": 12,
+        "legend.fontsize": 11,
+    })
 
     # Plot 1: Time domain
-    lim_y_t = 1.25 * np.max(np.abs(gy))
+    lim_y_t = 3.5 # 1.5 * np.max(np.abs(gy))
 
     plt.figure(1, figsize=(6.5, 5.2))
     plt.grid(True)
-    plt.ylabel(r'$\omega_y\,(t)\;\;[deg/s]$', fontsize=18)
-    plt.xlabel(r'$t\;\;[s]$', fontsize=18)
+    plt.ylabel(r'$\dot{\theta}\,(t)\;\;[deg/s]$', fontsize=20)
+    plt.xlabel(r'$t\;\;[s]$', fontsize=20)
     plt.xlim([0, MEASURE_DURATION])
+    plt.xticks(np.arange(0, MEASURE_DURATION + 1, 2))
     plt.ylim([-lim_y_t, lim_y_t])
-    plt.tick_params(labelsize=14)
+    plt.tick_params(labelsize=16)
 
-    text_t = (f"$\\dot{{\\Theta}}_{{ss}} = {theta_dot_ss_deg:.2f}\\,deg/s$\n"
-              f"$({np.deg2rad(theta_dot_ss_deg):.4f}\\,rad/s)$")
-    if zeta is not None:
-        text_t += f"\n$\\zeta_{{decay}} = {zeta:.4f}$"
+    # text_t = (f"$\\dot{{\\theta}}_{{ss}} = {theta_dot_ss_deg:.2f}\\,deg/s$")
+    # if zeta is not None:
+    #     text_t += f"\n$\\zeta = {zeta:.4f}$"
 
-    plt.text(0.03 * MEASURE_DURATION, 0.92 * lim_y_t, text_t, ha='left', va='top',
-             fontsize=13, bbox=dict(facecolor="white", alpha=1))
+    # plt.text(0.03 * MEASURE_DURATION, 0.92 * lim_y_t, text_t, ha='left', va='top',
+    #          fontsize=13, bbox=dict(facecolor="white", alpha=1))
 
-    plt.plot(t, gy, linewidth=1.2, label=r'$\omega_y(t)$')
+    plt.plot(t, gy, linewidth=1.2)
     plt.axvline(T_EXCITE_START, color='k', linestyle='--', linewidth=1.0, label='Excitation window')
     plt.axvline(T_EXCITE_END, color='k', linestyle='--', linewidth=1.0)
-    plt.axhline(theta_dot_ss_deg, color='g', linestyle=':', linewidth=1.2, label=r'$\pm \dot{\Theta}_{ss}$')
-    plt.axhline(-theta_dot_ss_deg, color='g', linestyle=':', linewidth=1.2)
+    plt.axhline(theta_dot_ss_deg, color='g', linestyle='--', linewidth=1.4,
+                label=fr"$\dot{{\theta}}_{{\mathrm{{ss}}}} = \pm {theta_dot_ss_deg:.2f}\;\mathrm{{deg/s}}$")
+    plt.axhline(-theta_dot_ss_deg, color='g', linestyle='--', linewidth=1.4)
 
-    if damping_peaks is not None:
-        plt.plot(t[damping_peaks], gy[damping_peaks], 'r^', markersize=8,
-                 markeredgecolor='black', label=r'Log-dec peaks ($x_1, x_{m+1}$)')
+    # if damping_peaks is not None:
+    #     plt.plot(t[damping_peaks], gy[damping_peaks], 'r^', markersize=8,
+    #              markeredgecolor='black', label=r'Log-dec peaks ($x_1, x_{m+1}$)')
 
-    plt.legend(loc='lower right', fontsize=10, numpoints=1)
+    plt.legend(loc='lower right', fontsize=12.5, numpoints=1)
     plt.tight_layout()
     plt.savefig(os.path.join(OUTPUT_DIR, f'resonant_time_resp_{timestamp}.jpg'), dpi=200)
 
