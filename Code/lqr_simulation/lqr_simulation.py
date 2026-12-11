@@ -27,9 +27,9 @@ start_time = time.time()
 now = datetime.now()
 print(now.strftime("%d/%m/%Y %H:%M:%S"))
 
-DEFAULT_F_N = 7.27                  # Falback value for undamped natural frequency (Hz)
-DEFAULT_ZETA = 0.0190               # Fallback value for damping ratio (-)
-DEFAULT_THETA_DOT_SS_DEG = 1.88     # Fallback value for steady-state velocity θ̇_ss (deg/s) at 250 V
+DEFAULT_F_N = 7.04                  # Falback value for undamped natural frequency (Hz)
+DEFAULT_ZETA = 0.0310               # Fallback value for damping ratio (-)
+DEFAULT_THETA_DOT_SS_DEG = 2.71     # Fallback value for steady-state velocity θ̇_ss (deg/s) at 250 V
 V_MAX = 250.0                       # Maximum driving voltage (V)
 T_EXCITE_START = 2.0                # Start of piezo excitation in forced test (s)
 T_EXCITE_END = 12.0                 # End of piezo excitation in forced test (s)
@@ -39,7 +39,9 @@ DT_OUT = 0.001                      # Simulation time step (s)
 
 # LQR tuning
 Q = np.diag([1.0, 1.0])             # State-weighting matrix Q = diag(q1, q2)
-R = np.array([[1.25e-8]])               # Control-effort-weighting scalar R
+R = np.array([[2.5e-8]])            # Control-effort-weighting scalar R
+# Q = np.diag([1.0, 1.0])           # State-weighting matrix Q = diag(q1, q2)
+# R = np.array([[1.25e-8]])         # Control-effort-weighting scalar R
 
 BASE_CODE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FREE_VIB_DIR = os.path.join(BASE_CODE_DIR, "measure_natural_frequency", "outputs")
@@ -322,11 +324,11 @@ def generate_figures(results, exp_decay=None):
     ax2.tick_params(labelsize=12)
     
     plt.tight_layout()
-    fig_path = os.path.join(OUTPUT_DIR, "closed_loop_lqr_comparison.jpg")
+    fig_path = os.path.join(OUTPUT_DIR, "closed_loop_lqr_comparison_1.jpg")
     plt.savefig(fig_path, dpi=300)
 
     print(f"Saved figure to:\n- {fig_path}\n")
-    plt.show()
+    # plt.show()
     plt.close("all")
 
 
